@@ -1,14 +1,17 @@
 import io
 import os
-from threading import Timer
+from threading import Timer, Lock
 import time
 from pydub import AudioSegment
 from pydub.silence import detect_nonsilent
 import numpy as np
 from datetime import datetime
+import torch
 
 
 class VoiceRecorder:
+    pipeline_lock = Lock()
+
     def __init__(self, user, meeting_id, model_pipeline, settings, db_handler):
         self.user = user
         self.meeting_id = meeting_id
@@ -46,14 +49,21 @@ class VoiceRecorder:
 
             if nonsilent_ranges:
                 # Transcribe the audio and save results in the database
-                transcription = self.transcribe_recording(audio_segment)
-                if transcription:
-                    audio_path = None
-                    if self.settings.get("saveAudio"):
-                        audio_path = self.save_audio_file(audio_segment)
+                try:
+                    transcription = self.transcribe_recording(audio_segment)
+                    if transcription:
+                        audio_path = None
+                        if self.settings.get("saveAudio"):
+                            audio_path = self.save_audio_file(audio_segment)
 
-                    # Save transcription to the database
-                    self.save_transcription_to_db(transcription, audio_path)
+                        self.save_transcription_to_db(transcription, audio_path)
+                except Exception as error:
+                    print(f"Transcription failed for user {self.user.name}: {error}")
+                    if torch.cuda.is_available():
+                        try:
+                            torch.cuda.empty_cache()
+                        except Exception:
+                            pass
 
         # Reset buffer and audio data
         self.buffer = io.BytesIO()
@@ -65,12 +75,16 @@ class VoiceRecorder:
         samples = np.array(audio_segment.get_array_of_samples())
         audio_array = samples.astype(np.float32) / 32768.0
 
-        # Use Hugging Face pipeline to transcribe
-        transcription = self.model_pipeline(
-            audio_array,
-            generate_kwargs={"task": 'transcribe' if self.settings.get("useOriginalLanguage") == True else "translate"},
-            return_timestamps=False,
-        )
+        with VoiceRecorder.pipeline_lock:
+            generate_kwargs = {}
+            if self.settings.get("useOriginalLanguage") != True:
+                generate_kwargs["task"] = "translate"
+
+            transcription = self.model_pipeline(
+                audio_array,
+                generate_kwargs=generate_kwargs,
+                return_timestamps=False,
+            )
         return transcription["text"]
 
     def save_audio_file(self, audio_segment):

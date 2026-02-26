@@ -21,6 +21,8 @@ def setup_whisper_model(model_id, device_setting, cache_dir="cache"):
         cache_dir=cache_dir,
     )
     model.config.pad_token_id = processor.tokenizer.pad_token_id
+    model.config.forced_decoder_ids = None
+    model.generation_config.forced_decoder_ids = None
     model.to(device)
 
     # Create ASR pipeline with modified settings
@@ -36,8 +38,5 @@ def setup_whisper_model(model_id, device_setting, cache_dir="cache"):
             "use_flash_attention_2": False,
             "pad_token_id": processor.tokenizer.pad_token_id,
         },
-        generate_kwargs={
-            "task": "transcribe"
-        }
     )
     return pipe

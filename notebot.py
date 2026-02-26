@@ -1,6 +1,7 @@
 import discord
 import os
 import time
+import asyncio
 import traceback
 from dotenv import load_dotenv
 from discord.ext import commands, voice_recv
@@ -44,6 +45,36 @@ class NoteBot(commands.Cog):
 
         self.whisper_pipeline = setup_whisper_model(self.settings.get("model_id"), self.settings.get("device"))
         self.minimumMeetingParticipants = self.settings.get("minimumMeetingParticipants", 2)
+        self.last_voice_connect_failure_by_channel = {}
+
+    async def connect_voice_recv_with_retry(self, voice_channel, max_attempts=3):
+        last_error = None
+        for attempt in range(1, max_attempts + 1):
+            try:
+                return await voice_channel.connect(cls=voice_recv.VoiceRecvClient)
+            except (IndexError, discord.ClientException, asyncio.TimeoutError) as error:
+                last_error = error
+                if attempt == max_attempts:
+                    break
+                wait_seconds = attempt
+                print(
+                    f"Voice handshake returned no encryption modes (attempt {attempt}/{max_attempts}). Retrying in {wait_seconds}s..."
+                )
+                await asyncio.sleep(wait_seconds)
+
+        print(f"Voice connection failed after {max_attempts} attempts: {last_error}")
+        return None
+
+    def should_attempt_connect(self, voice_channel, cooldown_seconds=30):
+        channel_id = voice_channel.id
+        now = time.time()
+        last_failure = self.last_voice_connect_failure_by_channel.get(channel_id)
+        if last_failure is None:
+            return True
+        return (now - last_failure) >= cooldown_seconds
+
+    def mark_connect_failure(self, voice_channel):
+        self.last_voice_connect_failure_by_channel[voice_channel.id] = time.time()
 
     def create_meeting_entry(self, meeting_id, attendees, start_date, end_date):
         """Creates a meeting entry in the MongoDB database."""
@@ -95,9 +126,9 @@ class NoteBot(commands.Cog):
 
     @commands.Cog.listener()
     async def on_voice_state_update(self, member, before, after):
-        print(f"Voice state update detected for {member.name}")
         if member.bot:
             return
+        print(f"Voice state update detected for {member.name}")
 
         voice_client = member.guild.voice_client
 
@@ -130,7 +161,13 @@ class NoteBot(commands.Cog):
                 # If the bot is disconnected, connect now
                 if voice_client is None:
                     try:
-                        vc = await voice_channel.connect(cls=voice_recv.VoiceRecvClient)
+                        if not self.should_attempt_connect(voice_channel):
+                            return
+
+                        vc = await self.connect_voice_recv_with_retry(voice_channel)
+                        if vc is None:
+                            self.mark_connect_failure(voice_channel)
+                            return
                         print(f"Bot connected to {voice_channel.name}")
 
                         def callback(user, data: voice_recv.VoiceData):
@@ -144,10 +181,11 @@ class NoteBot(commands.Cog):
                             recorder.add_packet(data.pcm)
 
                         vc.listen(voice_recv.BasicSink(callback))
+                        self.last_voice_connect_failure_by_channel.pop(voice_channel.id, None)
 
                     except Exception as e:
                         print(f"Error handling voice channel join: {e}")
-                        traceback.print_exc()
+                        self.mark_connect_failure(voice_channel)
             else:
                 # No active meeting. Check if we have enough participants to start one.
                 if len(non_bot_members) >= self.minimumMeetingParticipants:
@@ -162,7 +200,26 @@ class NoteBot(commands.Cog):
                         print(f"New meeting '{meeting_id}' created.")
 
                         # Connect to the voice channel
-                        vc = await voice_channel.connect(cls=voice_recv.VoiceRecvClient)
+                        if not self.should_attempt_connect(voice_channel):
+                            self.db_handler.update_entry(
+                                "meetings",
+                                {"meeting_id": meeting_id},
+                                {"$set": {"end_date": datetime.now()}}
+                            )
+                            self.meeting_id = None
+                            return
+
+                        vc = await self.connect_voice_recv_with_retry(voice_channel)
+                        if vc is None:
+                            self.mark_connect_failure(voice_channel)
+                            self.db_handler.update_entry(
+                                "meetings",
+                                {"meeting_id": meeting_id},
+                                {"$set": {"end_date": datetime.now()}}
+                            )
+                            self.meeting_id = None
+                            print(f"Meeting '{meeting_id}' closed because the bot could not connect to voice.")
+                            return
                         print(f"Bot connected to {voice_channel.name}")
 
                         def callback(user, data: voice_recv.VoiceData):
@@ -178,10 +235,11 @@ class NoteBot(commands.Cog):
                             recorder.add_packet(data.pcm)
 
                         vc.listen(voice_recv.BasicSink(callback))
+                        self.last_voice_connect_failure_by_channel.pop(voice_channel.id, None)
 
                     except Exception as e:
                         print(f"Error handling voice channel join: {e}")
-                        traceback.print_exc()
+                        self.mark_connect_failure(voice_channel)
                 else:
                     # Not enough participants to start a new meeting; do nothing and don't join
                     print(f"Not enough participants to start a meeting. Need at least {self.minimumMeetingParticipants}, have {len(non_bot_members)}. Waiting...")
@@ -260,9 +318,24 @@ class NoteBot(commands.Cog):
 async def on_ready():
     print("Logged in as {0.id}/{0}".format(bot.user))
     print("------")
-    note_bot = NoteBot(bot)
-    await bot.add_cog(note_bot)
-    await note_bot.connect_to_existing_calls()
 
 
-bot.run(os.getenv("DISCORD_BOT_TOKEN"))
+async def main():
+    async with bot:
+        print("Initializing NoteBot (This may take a while to download models)...")
+        # Initialize NoteBot here so it blocks before connection
+        note_bot = NoteBot(bot)
+        await bot.add_cog(note_bot)
+        
+        # Connect to existing calls if any
+        # await note_bot.connect_to_existing_calls() # This might be better in on_ready
+
+        print("Starting Bot...")
+        await bot.start(os.getenv("DISCORD_BOT_TOKEN"))
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        # handle exit cleanly
+        pass

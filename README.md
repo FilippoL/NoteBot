@@ -13,23 +13,55 @@ Whether you're working with English, Swiss German, or other supported languages,
 2. run `source bot-env/bin/activate` (or if you are on windows `bot-env\Scripts\activate.bat`) or `conda activate notebot`
 3. run `pip install -r requirements.txt`
 4. run `sudo apt update; sudo apt install ffmpeg`
-5. create the `.env` file (see example.env) and paste your `DISCORD_BOT_TOKEN` token and the mongo DB config.
+5. create the `.env` file (see example.env) and paste your `DISCORD_BOT_TOKEN`, `GEMINI_API_KEY` (if using Gemini), `OPENAI_API_KEY` (if using GPT) and the mongo DB config.
 6. run `python3 ./notebot.py`
 
-## Create mongo DB
-Install [Docker]([https://www.docker.com/) on your computer.
-1. run `docker pull mongodb/mongodb-community-server:latest`
-2. run `docker run --name notebot-mongodb -d -p 27017:27017 -e MONGO_INITDB_ROOT_USERNAME=mongoadmin -e MONGO_INITDB_ROOT_PASSWORD=supersecretdbpassword mongodb/mongodb-community-server:latest`
+## Run with Docker + GPU (recommended)
+
+### 1) Prerequisites
+- Install Docker Desktop.
+- Enable WSL2 backend and GPU support in Docker Desktop settings (Windows).
+- Install/update NVIDIA drivers on host.
+- Verify GPU is visible to Docker:
+    - `docker run --rm --gpus all nvidia/cuda:12.4.1-base-ubuntu22.04 nvidia-smi`
+
+### 2) Create `.env`
+Create a `.env` file in the project root. It is automatically loaded by Docker Compose (`env_file`) for both services.
+
+Example:
+```
+DISCORD_BOT_TOKEN=your_discord_token
+GEMINI_API_KEY=your_gemini_key
+OPENAI_API_KEY=your_openai_key
+
+# MongoDB (used by the app)
+MONGO_DB_NAME=notebot
+```
+
+`MONGO_URI` is set automatically by `docker-compose.yml` to `mongodb://mongodb:27017` for container-to-container networking.
+
+### 3) Start stack
+- Build and run:
+    - `docker compose up --build -d`
+- View logs:
+    - `docker compose logs -f notebot`
+- Stop:
+    - `docker compose down`
+
+### 4) Notes
+- `settings.json` is mounted into the container.
+- `recordings` and `cache` are persisted on the host.
+- `"device": "auto"` in `settings.json` will use CUDA when GPU is available.
 
 ## Settings
 In the `settings.json` file you can configure your bot.
 ```
 {
     "saveAudio": true, // should we save the audio locally? true/false
-    "audioPath": "./recordings", // path where the recordings should be saved (only if saveAudio is true)
+        "audioPath": "./recordings", // path where the recordings should be saved (only if saveAudio is true)
     "minimumMeetingParticipants": 2, // when do we start detecting a meeting? min amount of people in the call
     "model_id": "openai/whisper-large-v3", // base model to transcribe & translate (examples: notebotIE/whisper-large-v2-swiss-german or openai/whisper-large-v3)
-    "summarizer_model_id": "gpt-3.5-turbo", // model to summarize the meeting. If gpt, OPENAI_API_KEY key must be set. But you can also use the model: facebook/bart-large-cnn
+    "summarizer_model_id": "gpt-3.5-turbo", // model to summarize the meeting. If gpt, OPENAI_API_KEY key must be set. If gemini, GEMINI_API_KEY must be set. But you can also use the model: facebook/bart-large-cnn
     "device": "auto", // should the model run on 'cpu', 'cuda' or 'auto' (we detect if a gpu us available)
     "useOriginalLanguage": true // should the summary be in english or the original spoken language?
 }

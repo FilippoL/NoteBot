@@ -1,0 +1,41 @@
+services:
+  mongodb:
+    image: mongodb/mongodb-community-server:latest
+    container_name: notebot-mongodb
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    env_file:
+      - .env
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    volumes:
+      - mongodb_data:/data/db
+
+  notebot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: notebot
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      MONGO_URI: mongodb://mongodb:27017
+      MONGO_DB_NAME: ${MONGO_DB_NAME:-notebot}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    volumes:
+      - ./settings.json:/app/settings.json:ro
+      - ./recordings:/app/recordings
+      - ./cache:/app/cache
+    gpus: all
+    command: ["python", "notebot.py"]
+
+volumes:
+  mongodb_data:

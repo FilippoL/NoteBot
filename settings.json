@@ -3,7 +3,7 @@
     "audioPath": "./recordings",
     "minimumMeetingParticipants": 2,
     "model_id": "notebotIE/whisper-large-v2-swiss-german",
-    "summarizer_model_id": "gpt-4o",
+    "summarizer_model_id": "models/gemini-2.5-flash",
     "device": "auto",
     "useOriginalLanguage": true
 }
