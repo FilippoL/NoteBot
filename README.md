@@ -13,7 +13,7 @@ Whether you're working with English, Swiss German, or other supported languages,
 2. run `source bot-env/bin/activate` (or if you are on windows `bot-env\Scripts\activate.bat`) or `conda activate notebot`
 3. run `pip install -r requirements.txt`
 4. run `sudo apt update; sudo apt install ffmpeg`
-5. create the `.env` file (see example.env) and paste your `DISCORD_BOT_TOKEN`, `GEMINI_API_KEY` (if using Gemini), `OPENAI_API_KEY` (if using GPT) and the mongo DB config.
+5. create a `.env` file in the project root and paste your `DISCORD_BOT_TOKEN`, `GEMINI_API_KEY` (if using Gemini), `OPENAI_API_KEY` (if using GPT) and the mongo DB config.
 6. run `python3 ./notebot.py`
 
 ## Run with Docker + GPU (recommended)
@@ -66,3 +66,7 @@ In the `settings.json` file you can configure your bot.
     "useOriginalLanguage": true // should the summary be in english or the original spoken language?
 }
 ```
+
+## Credits and license
+
+Fork of [Leo1212/NoteBot](https://github.com/Leo1212/NoteBot), with Docker GPU setup and runtime stability fixes added here. GPL-3.0, see `LICENSE`.
